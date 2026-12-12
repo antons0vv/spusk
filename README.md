@@ -2,7 +2,7 @@
 
 A browser-based imposition tool. Everything is computed on the client: the file never goes to a server, and there is no telemetry or analytics on top of user data.
 
-Live at https://tools.volnenko.com.
+Live at https://spusk.volnenko.com.
 
 ## Why
 
@@ -40,7 +40,7 @@ bun run test        # tests
 bun run e2e         # end-to-end checks in Google Chrome
 bun run typecheck   # type check
 bun run check       # lint and format
-bun run deploy      # build and deploy to tools.volnenko.com
+bun run deploy      # build and deploy to spusk.volnenko.com
 ```
 
 Tests don't touch the network: source PDFs are built in code, and the result is read back by the engine and checked against the physical coordinates of pages and marks.

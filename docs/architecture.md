@@ -10,8 +10,9 @@ A browser-based imposition tool. Everything is computed on the client; files nev
 - `bun run e2e` — end-to-end checks in the browser; requires Google Chrome to be installed
 - `bun run typecheck` — type check
 - `bun run check` — lint and format (Biome)
-- `bun run deploy` — build and deploy to tools.volnenko.com: a Cloudflare Worker serves `dist/`
-  as static files, there is no server. Settings in `wrangler.jsonc`, caching of hashed files in `public/_headers`
+- `bun run deploy` — build and deploy to spusk.volnenko.com: a Cloudflare Worker serves `dist/`
+  as static files and 301-redirects tools.volnenko.com to spusk.volnenko.com. Settings in
+  `wrangler.jsonc`, redirect entry in `worker.ts`, caching of hashed files in `public/_headers`
 
 ## Architecture
 

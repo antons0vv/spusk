@@ -11,7 +11,7 @@
     "test:watch": "vitest",
     "e2e": "vitest run --config vitest.e2e.config.ts",
     "typecheck": "tsc --noEmit",
-    "check": "biome check src test",
+    "check": "biome check src test worker.ts",
     "deploy": "vite build && wrangler deploy"
   },
   "devDependencies": {

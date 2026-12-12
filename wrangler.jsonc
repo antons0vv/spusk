@@ -1,8 +1,16 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "spusk",
+  "main": "./worker.ts",
   "compatibility_date": "2026-09-25",
-  // There is no server: the worker only serves the built dist.
-  "assets": { "directory": "./dist" },
-  "routes": [{ "pattern": "tools.volnenko.com", "custom_domain": true }]
+  // Static build in dist/; worker.ts only 301-redirects tools.volnenko.com to spusk.volnenko.com.
+  "assets": {
+    "directory": "./dist",
+    "binding": "ASSETS",
+    "run_worker_first": ["/*", "!/assets/*"]
+  },
+  "routes": [
+    { "pattern": "spusk.volnenko.com", "custom_domain": true },
+    { "pattern": "tools.volnenko.com", "custom_domain": true }
+  ]
 }

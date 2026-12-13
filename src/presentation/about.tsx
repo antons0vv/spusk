@@ -103,8 +103,10 @@ export const EmptySidebar = ({ route }: { route: RouteInfo }) => (
       ))}
     </div>
     <SchemeLinks activePath={route.path} />
-    <Lines lines={AUTHOR} />
-    <Lines lines={CREDITS} />
+    <div className="mt-[1lh] flex flex-col gap-y-[1lh]">
+      <Lines lines={AUTHOR} />
+      <Lines lines={CREDITS} />
+    </div>
   </div>
 )
 

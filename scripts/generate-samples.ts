@@ -1,12 +1,12 @@
 import { mkdirSync, writeFileSync } from 'node:fs'
 
 /**
- * Generates four small static sample PDFs in public/samples/ so each imposition scheme has
- * a tailored example without bundling fixture code into the browser app:
- * - booklet.pdf:         16-page A5 zine with 3 mm bleed (TrimBox + BleedBox)
- * - n-up.pdf:            8-page A6 cards with 3 mm bleed
- * - step-and-repeat.pdf: 1-page 85x55 mm business card with 3 mm bleed
- * - cut-and-stack.pdf:   40-page 90x50 mm numbered tickets (001-040)
+ * Generates four minimal static sample PDFs in public/samples/ so each imposition scheme has
+ * a clear, unmistakable example without bundling fixture code into the browser app:
+ * - booklet.pdf:         16-page A5 pages (1–16) with 3 mm bleed
+ * - n-up.pdf:            8-page A6 pages (1–8) with 3 mm bleed
+ * - step-and-repeat.pdf: 1-page 85×55 mm card with 3 mm bleed
+ * - cut-and-stack.pdf:   40-page 90×50 mm numbered tickets (001–040)
  */
 
 const PT_PER_MM = 72 / 25.4
@@ -17,16 +17,6 @@ const n = (v: number): string => v.toFixed(2)
 const esc = (s: string): string =>
   s.replaceAll('\\', '\\\\').replaceAll('(', '\\(').replaceAll(')', '\\)')
 
-const text = (
-  font: 'F1' | 'F2',
-  size: number,
-  x: number,
-  y: number,
-  value: string,
-  color = '0 0 0',
-): string =>
-  `BT /${font} ${n(size)} Tf ${color} rg 1 0 0 1 ${n(x)} ${n(y)} Tm (${esc(value)}) Tj ET`
-
 const rect = (x: number, y: number, w: number, h: number, fill: string): string =>
   `q ${fill} rg ${n(x)} ${n(y)} ${n(w)} ${n(h)} re f Q`
 
@@ -36,26 +26,27 @@ const strokeRect = (
   w: number,
   h: number,
   stroke: string,
-  width = 0.6,
+  width = 0.5,
 ): string => `q ${stroke} RG ${n(width)} w ${n(x)} ${n(y)} ${n(w)} ${n(h)} re S Q`
 
-const line = (
-  x1: number,
-  y1: number,
-  x2: number,
-  y2: number,
-  stroke = '0 0 0',
-  width = 0.6,
-): string => `q ${stroke} RG ${n(width)} w ${n(x1)} ${n(y1)} m ${n(x2)} ${n(y2)} l S Q`
-
-const dashedLine = (
-  x1: number,
-  y1: number,
-  x2: number,
-  y2: number,
-  stroke = '0.5 0.5 0.5',
-  width = 0.6,
-): string => `q [3 3] 0 d ${stroke} RG ${n(width)} w ${n(x1)} ${n(y1)} m ${n(x2)} ${n(y2)} l S Q`
+/**
+ * Centered single-line text using approximate advance widths for Times-Roman / Helvetica digits
+ * and lowercase ASCII so numbers land optically centered on each page.
+ */
+const centeredText = (
+  font: 'F1' | 'F2',
+  size: number,
+  cx: number,
+  cy: number,
+  value: string,
+  color = '0 0 0',
+): string => {
+  const factor = font === 'F1' ? 0.5 : 0.54
+  const width = value.length * size * factor
+  const x = cx - width / 2
+  const y = cy - size * 0.34
+  return `BT /${font} ${n(size)} Tf ${color} rg 1 0 0 1 ${n(x)} ${n(y)} Tm (${esc(value)}) Tj ET`
+}
 
 type PdfSpec = {
   readonly trimW: number
@@ -139,311 +130,76 @@ const buildPdf = ({ trimW, trimH, bleed, pages }: PdfSpec): Uint8Array => {
   return out
 }
 
-// 1. Booklet sample: 16-page A5 zine with 3 mm bleed.
+const numberedPages = (
+  count: number,
+  trimW: number,
+  trimH: number,
+  bleed: number,
+  fontSize: number,
+  pad = 0,
+): readonly string[] => {
+  const mediaW = trimW + bleed * 2
+  const mediaH = trimH + bleed * 2
+  const cx = bleed + trimW / 2
+  const cy = bleed + trimH / 2
+  return Array.from({ length: count }, (_, idx) => {
+    const label = pad > 0 ? String(idx + 1).padStart(pad, '0') : String(idx + 1)
+    return [
+      // Clean light paper tone (#f3f3f3) extending cleanly into the bleed.
+      rect(0, 0, mediaW, mediaH, '0.953 0.953 0.953'),
+      centeredText('F1', fontSize, cx, cy, label, '0.08 0.08 0.08'),
+    ].join('\n')
+  })
+}
+
+// 1. Booklet sample: 16 A5 pages (1–16) with 3 mm bleed.
 const makeBookletSample = (): Uint8Array => {
   const trimW = mm(148)
   const trimH = mm(210)
   const bleed = mm(3)
-  const mediaW = trimW + bleed * 2
-  const mediaH = trimH + bleed * 2
-  const ox = bleed
-  const oy = bleed
-
-  const coverFront = (): string => {
-    const m = 34
-    return [
-      rect(0, 0, mediaW, mediaH, '0.955 0.945 0.925'),
-      rect(
-        ox + trimW * 0.52,
-        oy + trimH * 0.56,
-        trimW * 0.48 + bleed,
-        trimH * 0.44 + bleed,
-        '0.12 0.12 0.12',
-      ),
-      line(
-        ox + trimW - m - 26,
-        oy + trimH - m,
-        ox + trimW - m,
-        oy + trimH - m,
-        '0.955 0.945 0.925',
-        1.2,
-      ),
-      line(
-        ox + trimW - m,
-        oy + trimH - m - 26,
-        ox + trimW - m,
-        oy + trimH - m,
-        '0.955 0.945 0.925',
-        1.2,
-      ),
-      line(ox + m, oy + trimH * 0.46, ox + trimW - m, oy + trimH * 0.46, '0.12 0.12 0.12', 0.75),
-      text('F1', 56, ox + m, oy + trimH * 0.35, 'spusk', '0.08 0.08 0.08'),
-      text('F1', 16, ox + m, oy + trimH * 0.29, 'sample zine for imposition', '0.35 0.35 0.35'),
-      text('F2', 10, ox + m, oy + m + 16, '16 PAGES  /  A5 (148 x 210 MM)', '0.4 0.4 0.4'),
-      text('F2', 10, ox + m, oy + m, '3 MM BLEED  /  SADDLE-STITCH', '0.4 0.4 0.4'),
-      text('F2', 10, ox + trimW - m - 16, oy + m, '01', '0.08 0.08 0.08'),
-    ].join('\n')
-  }
-
-  const coverBack = (): string => {
-    const m = 34
-    return [
-      rect(0, 0, mediaW, mediaH, '0.955 0.945 0.925'),
-      rect(0, oy + trimH * 0.56, ox + m + 14, trimH * 0.44 + bleed, '0.12 0.12 0.12'),
-      line(ox + m, oy + trimH * 0.46, ox + trimW - m, oy + trimH * 0.46, '0.12 0.12 0.12', 0.75),
-      text('F1', 15, ox + m, oy + m + 38, 'spusk.volnenko.com', '0.08 0.08 0.08'),
-      text(
-        'F1',
-        12,
-        ox + m,
-        oy + m + 18,
-        'imposition for print, right in the browser',
-        '0.4 0.4 0.4',
-      ),
-      text('F2', 10, ox + m, oy + m, 'BACK COVER', '0.45 0.45 0.45'),
-      text('F2', 10, ox + trimW - m - 16, oy + m, '16', '0.08 0.08 0.08'),
-    ].join('\n')
-  }
-
-  const sections: readonly {
-    readonly num: string
-    readonly heading: string
-    readonly note: string
-    readonly accent?: 'outer' | 'top' | 'band'
-  }[] = [
-    { num: '02', heading: 'colophon', note: '16 pages, a5 trim, 3 mm bleed on every edge.' },
-    {
-      num: '03',
-      heading: 'booklet',
-      note: 'pages pair from outside in: 16 next to 1, 2 next to 15.',
-      accent: 'outer',
-    },
-    {
-      num: '04',
-      heading: 'signatures',
-      note: 'split thick books into folded sections of 4, 8, 16 or 32 pages.',
-    },
-    {
-      num: '05',
-      heading: 'creep',
-      note: 'inner sheets push outward when folded; creep shifts them back in.',
-      accent: 'band',
-    },
-    {
-      num: '06',
-      heading: 'bleed',
-      note: 'clipped per edge: half the gap between neighbors, full margin outside.',
-      accent: 'outer',
-    },
-    {
-      num: '07',
-      heading: 'crop marks',
-      note: 'sit outside the trim line and never overlap bleed.',
-    },
-    {
-      num: '08',
-      heading: 'center spread',
-      note: 'pages 8 and 9 print side by side on the innermost sheet.',
-      accent: 'top',
-    },
-    {
-      num: '09',
-      heading: 'center spread',
-      note: 'turn on fold and registration marks in the sidebar.',
-      accent: 'top',
-    },
-    { num: '10', heading: 'n-up', note: 'arrange sequential pages in any rows by columns grid.' },
-    {
-      num: '11',
-      heading: 'step & repeat',
-      note: 'tile cards, labels or stickers across the press sheet.',
-      accent: 'outer',
-    },
-    {
-      num: '12',
-      heading: 'cut & stack',
-      note: 'slice the stack once and every pile stays in page order.',
-      accent: 'band',
-    },
-    {
-      num: '13',
-      heading: 'sheet formats',
-      note: 'auto picks the tightest standard sheet, or set custom millimeters.',
-    },
-    {
-      num: '14',
-      heading: 'local engine',
-      note: 'processed with mupdf in webassembly; files never leave the browser.',
-      accent: 'outer',
-    },
-    {
-      num: '15',
-      heading: 'open source',
-      note: 'agpl-3.0, zero uploads, one layout plan for preview and export.',
-    },
-  ]
-
-  const interior = (pageNum: number, s: (typeof sections)[number]): string => {
-    const isRight = pageNum % 2 === 1
-    const left = ox + (isRight ? 38 : 30)
-    const right = ox + trimW - (isRight ? 30 : 38)
-    const colW = right - left
-    const ops: string[] = [rect(0, 0, mediaW, mediaH, '0.99 0.99 0.985')]
-    if (s.accent === 'outer') {
-      ops.push(rect(isRight ? ox + trimW - 14 : 0, 0, 14 + bleed, mediaH, '0.89 0.875 0.845'))
-    } else if (s.accent === 'top') {
-      ops.push(rect(0, oy + trimH - 96, mediaW, 96 + bleed, '0.93 0.92 0.90'))
-    } else if (s.accent === 'band') {
-      ops.push(rect(0, oy + 148, mediaW, 74, '0.93 0.92 0.90'))
-    }
-    ops.push(
-      text('F2', 8.5, left, oy + trimH - 34, 'SPUSK / SAMPLE ZINE', '0.48 0.48 0.48'),
-      text('F2', 8.5, right - 14, oy + trimH - 34, s.num, '0.08 0.08 0.08'),
-      line(left, oy + trimH - 44, right, oy + trimH - 44, '0.78 0.78 0.78', 0.5),
-      text('F1', 72, left, oy + trimH - 165, s.num, '0.12 0.12 0.12'),
-      text('F1', 24, left, oy + trimH - 210, s.heading, '0.12 0.12 0.12'),
-      line(left, oy + trimH - 226, left + 72, oy + trimH - 226, '0.12 0.12 0.12', 0.9),
-      text('F1', 12, left, oy + trimH - 252, s.note, '0.32 0.32 0.32'),
-    )
-    for (let row = 0; row < 8; row += 1) {
-      const y = oy + 260 - row * 15
-      const factor = row === 7 ? 0.58 : row % 3 === 2 ? 0.88 : 1
-      ops.push(line(left, y, left + colW * factor, y, '0.84 0.83 0.81', 1.5))
-    }
-    ops.push(
-      strokeRect(left, oy + 62, colW, 56, '0.82 0.82 0.80', 0.5),
-      text(
-        'F2',
-        8,
-        left + 10,
-        oy + 86,
-        `PAGE ${s.num} OF 16  -  ${isRight ? 'RECTO' : 'VERSO'}`,
-        '0.5 0.5 0.5',
-      ),
-    )
-    return ops.join('\n')
-  }
-
-  return buildPdf({
-    trimW,
-    trimH,
-    bleed,
-    pages: [coverFront(), ...sections.map((s, idx) => interior(idx + 2, s)), coverBack()],
-  })
+  return buildPdf({ trimW, trimH, bleed, pages: numberedPages(16, trimW, trimH, bleed, 120) })
 }
 
-// 2. N-up sample: 8-page A6 postcards with 3 mm bleed.
+// 2. N-up sample: 8 A6 pages (1–8) with 3 mm bleed.
 const makeNupSample = (): Uint8Array => {
   const trimW = mm(105)
   const trimH = mm(148)
   const bleed = mm(3)
-  const mediaW = trimW + bleed * 2
-  const mediaH = trimH + bleed * 2
-  const ox = bleed
-  const oy = bleed
-
-  const titles = [
-    'sheet one',
-    'across rows',
-    'down columns',
-    'cell gaps',
-    'bleed edges',
-    'crop marks',
-    'auto sheet',
-    'ready to cut',
-  ]
-
-  const pages = titles.map((title, idx) => {
-    const num = String(idx + 1).padStart(2, '0')
-    const m = 24
-    const shade = idx % 2 === 0 ? '0.96 0.955 0.94' : '0.925 0.92 0.90'
-    return [
-      rect(0, 0, mediaW, mediaH, shade),
-      rect(0, oy + trimH - 42, mediaW, 42 + bleed, '0.14 0.14 0.14'),
-      text('F2', 8.5, ox + m, oy + trimH - 26, `SPUSK N-UP  /  A6`, '0.92 0.92 0.90'),
-      text('F2', 8.5, ox + trimW - m - 14, oy + trimH - 26, num, '0.92 0.92 0.90'),
-      text('F1', 64, ox + m, oy + trimH - 148, num, '0.1 0.1 0.1'),
-      line(ox + m, oy + trimH - 166, ox + trimW - m, oy + trimH - 166, '0.12 0.12 0.12', 0.7),
-      text('F1', 18, ox + m, oy + trimH - 196, title, '0.15 0.15 0.15'),
-      text('F2', 8.5, ox + m, oy + m, `CARD ${num} OF 08  /  3 MM BLEED`, '0.45 0.45 0.45'),
-    ].join('\n')
-  })
-
-  return buildPdf({ trimW, trimH, bleed, pages })
+  return buildPdf({ trimW, trimH, bleed, pages: numberedPages(8, trimW, trimH, bleed, 88) })
 }
 
-// 3. Step & repeat sample: 1-page 85x55 mm business card with 3 mm bleed.
+// 3. Step & repeat sample: 1 minimal 85×55 mm card with 3 mm bleed.
 const makeStepRepeatSample = (): Uint8Array => {
   const trimW = mm(85)
   const trimH = mm(55)
   const bleed = mm(3)
   const mediaW = trimW + bleed * 2
   const mediaH = trimH + bleed * 2
-  const ox = bleed
-  const oy = bleed
-  const m = 16
-
+  const cx = bleed + trimW / 2
+  const cy = bleed + trimH / 2
   const page = [
-    rect(0, 0, mediaW, mediaH, '0.96 0.952 0.935'),
-    // Dark left edge bleeding cleanly off the trim line.
-    rect(0, 0, ox + 10, mediaH, '0.12 0.12 0.12'),
-    // Subtle corner mark top-right.
-    line(
-      ox + trimW - m - 12,
-      oy + trimH - m,
-      ox + trimW - m,
-      oy + trimH - m,
-      '0.12 0.12 0.12',
-      0.9,
-    ),
-    line(
-      ox + trimW - m,
-      oy + trimH - m - 12,
-      ox + trimW - m,
-      oy + trimH - m,
-      '0.12 0.12 0.12',
-      0.9,
-    ),
-    text('F1', 24, ox + 24, oy + trimH - 42, 'spusk', '0.08 0.08 0.08'),
-    text(
-      'F1',
-      9.5,
-      ox + 24,
-      oy + trimH - 58,
-      'imposition for print, right in the browser',
-      '0.35 0.35 0.35',
-    ),
-    line(ox + 24, oy + 46, ox + trimW - m, oy + 46, '0.78 0.77 0.74', 0.5),
-    text('F2', 7.5, ox + 24, oy + 28, 'spusk.volnenko.com', '0.12 0.12 0.12'),
-    text('F2', 7, ox + 24, oy + 16, '85 x 55 MM  /  3 MM BLEED', '0.48 0.48 0.48'),
+    rect(0, 0, mediaW, mediaH, '0.953 0.953 0.953'),
+    centeredText('F1', 26, cx, cy + 8, 'spusk', '0.08 0.08 0.08'),
+    centeredText('F1', 10, cx, cy - 16, '85 x 55 mm', '0.45 0.45 0.45'),
   ].join('\n')
-
   return buildPdf({ trimW, trimH, bleed, pages: [page] })
 }
 
-// 4. Cut & stack sample: 40 numbered 90x50 mm tickets (001-040).
+// 4. Cut & stack sample: 40 minimal 90×50 mm numbered tickets (001–040).
 const makeCutStackSample = (): Uint8Array => {
   const trimW = mm(90)
   const trimH = mm(50)
   const bleed = 0
-  const m = 14
-  const stubX = trimW - 68
-
+  const cx = trimW / 2
+  const cy = trimH / 2
   const pages = Array.from({ length: 40 }, (_, idx) => {
-    const num = String(idx + 1).padStart(3, '0')
+    const label = String(idx + 1).padStart(3, '0')
     return [
-      rect(0, 0, trimW, trimH, '0.975 0.97 0.955'),
-      strokeRect(4, 4, trimW - 8, trimH - 8, '0.2 0.2 0.2', 0.6),
-      dashedLine(stubX, 8, stubX, trimH - 8, '0.55 0.55 0.55', 0.6),
-      text('F2', 7.5, m, trimH - 22, 'SPUSK / CUT & STACK TICKET', '0.42 0.42 0.42'),
-      text('F1', 30, m, trimH - 64, `No. ${num}`, '0.08 0.08 0.08'),
-      text('F2', 7.5, m, 20, 'ADMIT ONE  /  90 x 50 MM', '0.45 0.45 0.45'),
-      text('F2', 7, stubX + 10, trimH - 24, 'STUB', '0.48 0.48 0.48'),
-      text('F1', 16, stubX + 10, trimH - 54, num, '0.08 0.08 0.08'),
-      text('F2', 7, stubX + 10, 20, 'OF 040', '0.48 0.48 0.48'),
+      rect(0, 0, trimW, trimH, '0.953 0.953 0.953'),
+      strokeRect(6, 6, trimW - 12, trimH - 12, '0.78 0.78 0.78', 0.5),
+      centeredText('F1', 42, cx, cy, label, '0.08 0.08 0.08'),
     ].join('\n')
   })
-
   return buildPdf({ trimW, trimH, bleed, pages })
 }
 

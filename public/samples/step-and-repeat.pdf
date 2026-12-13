@@ -12,17 +12,11 @@ endobj
 << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>
 endobj
 5 0 obj
-<< /Length 641 >>
+<< /Length 201 >>
 stream
-q 0.96 0.952 0.935 rg 0.00 0.00 257.95 172.91 re f Q
-q 0.12 0.12 0.12 rg 0.00 0.00 18.50 172.91 re f Q
-q 0.12 0.12 0.12 RG 0.90 w 221.45 148.41 m 233.45 148.41 l S Q
-q 0.12 0.12 0.12 RG 0.90 w 233.45 136.41 m 233.45 148.41 l S Q
-BT /F1 24.00 Tf 0.08 0.08 0.08 rg 1 0 0 1 32.50 122.41 Tm (spusk) Tj ET
-BT /F1 9.50 Tf 0.35 0.35 0.35 rg 1 0 0 1 32.50 106.41 Tm (imposition for print, right in the browser) Tj ET
-q 0.78 0.77 0.74 RG 0.50 w 32.50 54.50 m 233.45 54.50 l S Q
-BT /F2 7.50 Tf 0.12 0.12 0.12 rg 1 0 0 1 32.50 36.50 Tm (spusk.volnenko.com) Tj ET
-BT /F2 7.00 Tf 0.48 0.48 0.48 rg 1 0 0 1 32.50 24.50 Tm (85 x 55 MM  /  3 MM BLEED) Tj ET
+q 0.953 0.953 0.953 rg 0.00 0.00 257.95 172.91 re f Q
+BT /F1 26.00 Tf 0.08 0.08 0.08 rg 1 0 0 1 96.48 85.62 Tm (spusk) Tj ET
+BT /F1 10.00 Tf 0.45 0.45 0.45 rg 1 0 0 1 103.98 67.06 Tm (85 x 55 mm) Tj ET
 endstream
 endobj
 6 0 obj
@@ -36,9 +30,9 @@ xref
 0000000115 00000 n 
 0000000187 00000 n 
 0000000257 00000 n 
-0000000949 00000 n 
+0000000509 00000 n 
 trailer
 << /Size 7 /Root 1 0 R >>
 startxref
-1156
+716
 %%EOF

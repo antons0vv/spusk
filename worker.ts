@@ -14,6 +14,9 @@ export default {
       url.protocol = 'https:'
       url.hostname = CANONICAL_HOST
       url.port = ''
+      if (url.pathname.length > 1 && url.pathname.endsWith('/')) {
+        url.pathname = url.pathname.replace(/\/+$/, '')
+      }
       return Response.redirect(url.toString(), 301)
     }
     return env.ASSETS.fetch(request)

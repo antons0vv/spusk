@@ -58,10 +58,10 @@ const download = (bytes: Uint8Array<ArrayBuffer>, name: string) => {
   setTimeout(() => URL.revokeObjectURL(url), 60_000)
 }
 
-export const createAppStore = (engine: EnginePort) => {
+export const createAppStore = (engine: EnginePort, initial?: Partial<Settings>) => {
   const store = createStore<AppState>()(() => ({
     screen: { kind: 'empty', notice: 'none' },
-    settings: DEFAULT_SETTINGS,
+    settings: initial === undefined ? DEFAULT_SETTINGS : { ...DEFAULT_SETTINGS, ...initial },
     sheet: 0,
     back: false,
     exporting: { kind: 'idle' },
@@ -193,6 +193,11 @@ export const createAppStore = (engine: EnginePort) => {
 
     update(patch: Partial<Settings>) {
       set((state) => ({ settings: { ...state.settings, ...patch } }))
+    },
+
+    fail(notice: Notice) {
+      letGo(get().screen)
+      set({ screen: { kind: 'empty', notice }, exporting: { kind: 'idle' } })
     },
 
     show(sheet: number, back: boolean) {

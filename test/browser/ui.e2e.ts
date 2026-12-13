@@ -119,4 +119,14 @@ describe('interface in the browser', () => {
     await page.getByLabel('margin', { exact: true }).fill('6')
     await page.getByText('marks don’t fit in the margin').waitFor()
   }, 60_000)
+
+  it('scheme route pre-selects the scheme and loads its sample PDF on click', async () => {
+    const base = server.resolvedUrls?.local[0]
+    if (base === undefined) throw new Error('server gave no address')
+    await page.goto(new URL('/n-up', base).toString(), { waitUntil: 'domcontentloaded' })
+    expect(await page.locator('h1').textContent()).toBe('n-up: several pages on one sheet')
+    await button('or try a sample').click()
+    await button('export').waitFor()
+    expect(await page.getByText('1 / 2').count()).toBe(1)
+  }, 60_000)
 })

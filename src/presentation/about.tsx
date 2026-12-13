@@ -1,3 +1,5 @@
+import { type RouteInfo, SCHEME_ROUTES } from './routes.js'
+
 type Link = { readonly text: string; readonly href: string }
 /** A line: a label, one or more links and a gray note. */
 type Line = { readonly label: string; readonly links: readonly Link[]; readonly note?: string }
@@ -53,10 +55,60 @@ const Lines = ({ lines }: { lines: readonly Line[] }) => (
   </div>
 )
 
+/** Plain links between the four scheme pages, shown on the empty screen and 404 page. */
+export const SchemeLinks = ({ activePath }: { activePath?: RouteInfo['path'] }) => (
+  <nav aria-label="imposition schemes" className="grid grid-cols-[4.6em_minmax(0,1fr)] gap-x-[1em]">
+    <span className="text-mute">schemes</span>
+    <span className="inline-flex flex-wrap gap-x-[0.8em]">
+      {SCHEME_ROUTES.map((item) => {
+        const active = item.path === activePath
+        return (
+          <a
+            key={item.path}
+            href={item.path}
+            aria-current={active ? 'page' : undefined}
+            className={active ? 'text-ink' : 'text-mute hover:text-ink hover:underline'}
+          >
+            {item.navLabel}
+          </a>
+        )
+      })}
+    </span>
+  </nav>
+)
+
 /**
- * What this is and whose: on the empty screen it sits in the sidebar, on the work screen it
- * opens via "about".
+ * Empty-screen sidebar: route-specific heading, explanation and scheme links above author &
+ * license credits. Rendered identically during pre-rendering and in the browser.
  */
+export const EmptySidebar = ({ route }: { route: RouteInfo }) => (
+  <div className="flex flex-col gap-y-[1lh]">
+    <div className="flex flex-col gap-y-[0.5lh]">
+      <div>
+        {route.path === '/' ? (
+          <p className="text-mute">spusk</p>
+        ) : (
+          <p>
+            <a href="/" className="text-mute hover:text-ink hover:underline">
+              spusk
+            </a>
+          </p>
+        )}
+        <h1>{route.h1}</h1>
+      </div>
+      {route.body.map((paragraph) => (
+        <p key={paragraph} className="text-mute">
+          {paragraph}
+        </p>
+      ))}
+    </div>
+    <SchemeLinks activePath={route.path} />
+    <Lines lines={AUTHOR} />
+    <Lines lines={CREDITS} />
+  </div>
+)
+
+/** Compact "about" panel shown when opened from the work screen via "about". */
 export const About = () => (
   <div className="flex flex-col gap-y-[1lh]">
     <div>

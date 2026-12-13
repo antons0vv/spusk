@@ -22,6 +22,14 @@ describe('worker host redirect', () => {
     expect(response.headers.get('location')).toBe('https://spusk.volnenko.com/')
   })
 
+  it('strips trailing slash on non-root legacy redirect to avoid a second hop', async () => {
+    const response = await worker.fetch(new Request('https://tools.volnenko.com/booklet/'), {
+      ASSETS: assets,
+    })
+    expect(response.status).toBe(301)
+    expect(response.headers.get('location')).toBe('https://spusk.volnenko.com/booklet')
+  })
+
   it('serves static assets on spusk.volnenko.com', async () => {
     const response = await worker.fetch(new Request('https://spusk.volnenko.com/robots.txt'), {
       ASSETS: assets,

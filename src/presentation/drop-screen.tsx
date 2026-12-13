@@ -16,11 +16,13 @@ export const DropScreen = ({
   screen,
   dragging,
   onPick,
+  onSample,
   onUnlock,
 }: {
   screen: Exclude<Screen, { kind: 'ready' }>
   dragging: boolean
   onPick: () => void
+  onSample: () => void
   onUnlock: (password: string) => void
 }) => {
   const [password, setPassword] = useState('')
@@ -64,6 +66,15 @@ export const DropScreen = ({
         <span>+</span>
         <span>{dragging ? 'drop it' : NOTICE[screen.notice]}</span>
       </button>
+      {!dragging && (
+        <button
+          type="button"
+          onClick={onSample}
+          className="mt-[0.8lh] text-mute hover:text-ink hover:underline"
+        >
+          or try a sample
+        </button>
+      )}
     </Centre>
   )
 }

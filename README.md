@@ -1,8 +1,10 @@
 # spusk
 
-A browser-based imposition tool. Everything is computed on the client: the file never goes to a server, and there is no telemetry or analytics on top of user data.
+A free, open-source browser-based PDF imposition tool — a local-first alternative to paid imposition plug-ins. Everything is computed on the client: the file never goes to a server, and there is no telemetry or analytics on top of user data.
 
 Live at https://spusk.volnenko.com.
+
+![spusk interface with a 16-page saddle-stitch booklet preview and crop and fold marks](docs/screenshot.png)
 
 ## Why
 

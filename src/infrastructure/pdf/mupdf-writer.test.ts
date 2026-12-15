@@ -255,4 +255,148 @@ describe('writer', () => {
     expect(sheets).toHaveLength(2)
     expect(sheets[0]?.labels.some((l) => l.text.includes('P1'))).toBe(true)
   })
+
+  it('exports an authenticated password-protected document unencrypted', () => {
+    const plain = makeNumberedPdf({ pageCount: 4, width: 419.53, height: 595.28 })
+    const encDoc = mupdf.Document.openDocument(plain, 'application/pdf').asPDF()
+    if (encDoc === null) throw new Error('fixture is not a PDF')
+    const encBuf = encDoc.saveToBuffer('encrypt=aes-256,user-password=secret,owner-password=owner')
+    const encrypted = new Uint8Array(encBuf.asUint8Array())
+    encBuf.destroy()
+    encDoc.destroy()
+
+    const opened = reader.open(encrypted)
+    if (!isErr(opened) || opened.error.kind !== 'PasswordRequired') {
+      throw new Error('expected PasswordRequired')
+    }
+    const authed = reader.authenticate(opened.error.handle, 'secret')
+    if (!isOk(authed)) throw new Error('authentication failed')
+
+    const built = plan(bookletJob(), authed.value.info)
+    if (!isOk(built)) throw new Error('plan not built')
+    const written = writer.write(authed.value.handle, built.value)
+    reader.close(authed.value.handle)
+    if (!isOk(written)) throw new Error(`file not written: ${JSON.stringify(written.error)}`)
+
+    const outDoc = mupdf.Document.openDocument(written.value, 'application/pdf').asPDF()
+    if (outDoc === null) throw new Error('result is not a PDF')
+    expect(outDoc.needsPassword()).toBe(false)
+    outDoc.destroy()
+
+    const sheets = readBack(written.value)
+    expect(sheets).toHaveLength(2)
+    const first = sheets[0]
+    if (first === undefined) throw new Error('no sheet')
+    expect(cellOf(first, 1, 2, 'bottom-P4')).toEqual({ row: 0, col: 0 })
+    expect(cellOf(first, 1, 2, 'bottom-P1')).toEqual({ row: 0, col: 1 })
+  })
+
+  it('exports an owner-password-only encrypted document unencrypted', () => {
+    const plain = makeNumberedPdf({ pageCount: 4, width: 419.53, height: 595.28 })
+    const encDoc = mupdf.Document.openDocument(plain, 'application/pdf').asPDF()
+    if (encDoc === null) throw new Error('fixture is not a PDF')
+    const encBuf = encDoc.saveToBuffer('encrypt=aes-256,owner-password=owner')
+    const encrypted = new Uint8Array(encBuf.asUint8Array())
+    encBuf.destroy()
+    encDoc.destroy()
+
+    const out = imposedFrom(encrypted, bookletJob())
+    const outDoc = mupdf.Document.openDocument(out, 'application/pdf').asPDF()
+    if (outDoc === null) throw new Error('result is not a PDF')
+    expect(outDoc.getTrailer().get('Encrypt').isNull()).toBe(true)
+    outDoc.destroy()
+  })
+
+  it('refuses to export a password-protected handle before authentication', () => {
+    const plain = makeNumberedPdf({ pageCount: 4, width: 419.53, height: 595.28 })
+    const encDoc = mupdf.Document.openDocument(plain, 'application/pdf').asPDF()
+    if (encDoc === null) throw new Error('fixture is not a PDF')
+    const encBuf = encDoc.saveToBuffer('encrypt=aes-256,user-password=secret,owner-password=owner')
+    const encrypted = new Uint8Array(encBuf.asUint8Array())
+    encBuf.destroy()
+    encDoc.destroy()
+
+    const plainOpened = reader.open(plain)
+    if (!isOk(plainOpened)) throw new Error('plain did not open')
+    const built = plan(bookletJob(), plainOpened.value.info)
+    reader.close(plainOpened.value.handle)
+    if (!isOk(built)) throw new Error('plan not built')
+
+    const locked = reader.open(encrypted)
+    if (!isErr(locked) || locked.error.kind !== 'PasswordRequired') {
+      throw new Error('expected PasswordRequired')
+    }
+    const written = writer.write(locked.error.handle, built.value)
+    reader.close(locked.error.handle)
+    expect(isErr(written)).toBe(true)
+  })
+
+  it('repeated exports from the same open handle leave the source document untouched', () => {
+    const source = makeNumberedPdf({ pageCount: 8, width: 419.53, height: 595.28 })
+    const opened = reader.open(source)
+    if (!isOk(opened)) throw new Error('document did not open')
+
+    const bookletPlan = plan(bookletJob(), opened.value.info)
+    const nupPlan = plan(
+      {
+        ...bookletJob(),
+        scheme: { kind: 'nup', rows: 1, cols: 2, fill: 'rows' },
+      },
+      opened.value.info,
+    )
+    if (!isOk(bookletPlan) || !isOk(nupPlan)) throw new Error('plan not built')
+
+    const firstOut = writer.write(opened.value.handle, bookletPlan.value)
+    const secondOut = writer.write(opened.value.handle, nupPlan.value)
+    reader.close(opened.value.handle)
+    if (!isOk(firstOut) || !isOk(secondOut)) throw new Error('export failed')
+
+    const bookletSheet = readBack(firstOut.value)[0]
+    const nupSheet = readBack(secondOut.value)[0]
+    if (bookletSheet === undefined || nupSheet === undefined) throw new Error('no sheets')
+    expect(cellOf(bookletSheet, 1, 2, 'bottom-P8')).toEqual({ row: 0, col: 0 })
+    expect(cellOf(bookletSheet, 1, 2, 'bottom-P1')).toEqual({ row: 0, col: 1 })
+    expect(cellOf(nupSheet, 1, 2, 'bottom-P1')).toEqual({ row: 0, col: 0 })
+    expect(cellOf(nupSheet, 1, 2, 'bottom-P2')).toEqual({ row: 0, col: 1 })
+  })
+
+  it('strips inherited page-tree attributes and stale catalog entries from the output', () => {
+    const plain = makeNumberedPdf({ pageCount: 4, width: 419.53, height: 595.28 })
+    const doc = mupdf.Document.openDocument(plain, 'application/pdf').asPDF()
+    if (doc === null) throw new Error('fixture is not a PDF')
+    const root = doc.getTrailer().get('Root')
+    // Inherited Rotate on /Pages and extra catalog/trailer entries must not leak onto sheets.
+    root.get('Pages').put('Rotate', 90)
+    const outlines = doc.newDictionary()
+    outlines.put('Type', doc.newName('Outlines'))
+    outlines.put('Count', 0)
+    root.put('Outlines', doc.addObject(outlines))
+    const info = doc.newDictionary()
+    info.put('Title', doc.newString('source title'))
+    doc.getTrailer().put('Info', doc.addObject(info))
+    const buf = doc.saveToBuffer('compress')
+    const modified = new Uint8Array(buf.asUint8Array())
+    buf.destroy()
+    doc.destroy()
+
+    const job: Job = {
+      ...bookletJob(),
+      sheet: { size: size(1190.55, 841.89), margin: pt(0), gap: pt(0) },
+      source: { bleed: pt(0), scaling: 'fit', normalizeSizes: false },
+    }
+    const out = imposedFrom(modified, job)
+    const opened = mupdf.Document.openDocument(out, 'application/pdf').asPDF()
+    if (opened === null) throw new Error('result is not a PDF')
+    const outDoc: mupdf.PDFDocument = opened
+    const outRoot = outDoc.getTrailer().get('Root')
+    expect(outRoot.get('Outlines').isNull()).toBe(true)
+    expect(outRoot.get('Pages').get('Rotate').isNull()).toBe(true)
+    expect(outDoc.getTrailer().get('Info').isNull()).toBe(true)
+    const sheetRotate = outDoc.loadPage(0).getObject().getInheritable('Rotate')
+    expect(sheetRotate.isNull() || sheetRotate.asNumber() === 0).toBe(true)
+    outDoc.destroy()
+    const sheets = readBack(out)
+    expect(sheets[0]?.width).toBeCloseTo(1190.55, 2)
+    expect(sheets[0]?.height).toBeCloseTo(841.89, 2)
+  })
 })

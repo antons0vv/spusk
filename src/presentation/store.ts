@@ -78,8 +78,6 @@ export const createAppStore = (engine: EnginePort, initial?: Partial<Settings>) 
     return screen.kind === 'ready' ? screen.doc.handle : null
   }
 
-  const bytesOf = async (file: File) => new Uint8Array(await file.arrayBuffer())
-
   const letGo = (screen: Screen) => {
     if (screen.kind === 'ready') {
       screen.doc.thumbnails.dispose()
@@ -114,7 +112,7 @@ export const createAppStore = (engine: EnginePort, initial?: Partial<Settings>) 
       const screen = get().screen
       if (screen.kind !== 'ready') return
       const { doc } = screen
-      let reopened = await engine.open(await bytesOf(doc.file))
+      let reopened = await engine.open(doc.file)
       if (!reopened.ok && reopened.error.kind === 'PasswordRequired' && doc.password !== null) {
         reopened = await engine.authenticate(reopened.error.handle, doc.password)
       }
@@ -143,7 +141,7 @@ export const createAppStore = (engine: EnginePort, initial?: Partial<Settings>) 
       if (get().exporting.kind === 'running') engine.reset()
       letGo(get().screen)
       set({ screen: { kind: 'opening', name: file.name }, exporting: { kind: 'idle' } })
-      const result = await engine.open(await bytesOf(file))
+      const result = await engine.open(file)
       if (mine !== opening) {
         if (result.ok) void engine.close(result.value.handle)
         else if (result.error.kind === 'PasswordRequired') void engine.close(result.error.handle)

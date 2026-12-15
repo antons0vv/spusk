@@ -1,4 +1,4 @@
-import * as mupdf from 'mupdf'
+import type * as mupdf from 'mupdf'
 import type {
   DocumentHandle,
   ImposedWriterPort,
@@ -119,53 +119,108 @@ const formGeometry = (page: mupdf.PDFPage): FormGeometry => {
 const describe = (cause: unknown): string =>
   cause instanceof Error ? cause.message : String(cause)
 
-/** Executes the plan: carries the source pages onto new sheets as form XObjects. */
+const CATALOG_KEYS: ReadonlySet<string> = new Set(['Type', 'Pages'])
+const PAGES_KEYS: ReadonlySet<string> = new Set(['Type', 'Count', 'Kids'])
+
+const keepOnlyKeys = (dict: mupdf.PDFObject, allowed: ReadonlySet<string>): void => {
+  if (!dict.isDictionary()) return
+  const stale: string[] = []
+  dict.forEach((_, key) => {
+    if (typeof key === 'string' && !allowed.has(key)) stale.push(key)
+  })
+  for (const key of stale) dict.delete(key)
+}
+
+/**
+ * Strips inheritable page attributes (Rotate, CropBox, MediaBox, Resources) from the page tree
+ * so nothing from the source document bleeds onto the imposed sheets.
+ */
+const cleanPagesTree = (node: mupdf.PDFObject): void => {
+  if (!node.isDictionary()) return
+  keepOnlyKeys(node, PAGES_KEYS)
+  const kids = node.get('Kids')
+  if (!kids.isArray()) return
+  kids.forEach((kid) => {
+    const resolved = kid.resolve()
+    const type = resolved.get('Type')
+    if (type.isName() && type.asName() === 'Pages') cleanPagesTree(resolved)
+  })
+}
+
+/**
+ * Drops source-document structures (outlines, form fields, layers, accessibility tree, metadata)
+ * so garbage=4 collects every original object not referenced by the imposed sheets.
+ */
+const stripSourceDocumentState = (doc: mupdf.PDFDocument): void => {
+  const trailer = doc.getTrailer()
+  if (trailer.isDictionary()) trailer.delete('Info')
+  const root = trailer.get('Root')
+  keepOnlyKeys(root, CATALOG_KEYS)
+  cleanPagesTree(root.get('Pages'))
+}
+
+/**
+ * Executes the plan: wraps source pages as form XObjects and places them onto new sheets.
+ *
+ * Works in place on a separate stream-backed copy of the source document. Grafting into a blank
+ * PDFDocument materializes every image and font stream inside the 32-bit wasm heap before save,
+ * which runs out of memory on large print PDFs. Keeping the form XObjects in the same document
+ * lets them reference Resources and Group directly until saveToBuffer reads the streams out.
+ */
 export class MupdfWriter implements ImposedWriterPort {
   constructor(private readonly reader: MupdfReader) {}
 
   write(handle: DocumentHandle, plan: Plan, onProgress?: Progress): Result<Uint8Array, WriteError> {
-    const source = this.reader.document(handle)
-    if (source === undefined) {
+    let work: mupdf.PDFDocument | undefined
+    try {
+      work = this.reader.openWritableCopy(handle)
+    } catch (cause) {
+      return err({ kind: 'Failed', message: describe(cause) })
+    }
+    if (work === undefined) {
       return err({ kind: 'Failed', message: 'document is closed or was opened by another reader' })
     }
 
-    const target = new mupdf.PDFDocument()
+    const doc = work
     try {
-      // One graft map for the whole export: otherwise shared fonts and images are
-      // duplicated on every sheet and the file grows several times over.
-      const graft = target.newGraftMap()
       const forms = new Map<number, mupdf.PDFObject>()
 
       const formFor = (pageIndex: number): mupdf.PDFObject => {
         const cached = forms.get(pageIndex)
         if (cached !== undefined) return cached
-        const page = source.loadPage(pageIndex)
-        const object = page.getObject()
-        const geometry = formGeometry(page)
-        const dict = target.newDictionary()
-        dict.put('Type', target.newName('XObject'))
-        dict.put('Subtype', target.newName('Form'))
-        const bbox = target.newArray()
-        for (const value of geometry.bbox) bbox.push(value)
-        dict.put('BBox', bbox)
-        const matrix = target.newArray()
-        for (const value of geometry.matrix) matrix.push(value)
-        dict.put('Matrix', matrix)
-        dict.put('Resources', graft.graftObject(object.getInheritable('Resources')))
-        // The transparency group is carried over along with the resources: without it
-        // blending and soft masks are computed against a different backdrop, and color
-        // shifts silently — the file builds, the defect shows only in print.
-        const group = object.get('Group')
-        if (!group.isNull()) dict.put('Group', graft.graftObject(group))
-        const form = target.addStream(contentsOf(object), dict)
-        forms.set(pageIndex, form)
-        return form
+        const page = doc.loadPage(pageIndex)
+        try {
+          const object = page.getObject()
+          const geometry = formGeometry(page)
+          const dict = doc.newDictionary()
+          dict.put('Type', doc.newName('XObject'))
+          dict.put('Subtype', doc.newName('Form'))
+          const bbox = doc.newArray()
+          for (const value of geometry.bbox) bbox.push(value)
+          dict.put('BBox', bbox)
+          const matrix = doc.newArray()
+          for (const value of geometry.matrix) matrix.push(value)
+          dict.put('Matrix', matrix)
+          const resources = object.getInheritable('Resources')
+          if (!resources.isNull()) dict.put('Resources', resources)
+          // The transparency group is carried over along with the resources: without it
+          // blending and soft masks are computed against a different backdrop, and color
+          // shifts silently — the file builds, the defect shows only in print.
+          const group = object.get('Group')
+          if (!group.isNull()) dict.put('Group', group)
+          const form = doc.addStream(contentsOf(object), dict)
+          forms.set(pageIndex, form)
+          return form
+        } finally {
+          page.destroy()
+        }
       }
 
       const mediabox: mupdf.Rect = [0, 0, plan.sheetSize.w, plan.sheetSize.h]
+      const sheetIndices: number[] = []
       for (const sheet of plan.sheets) {
-        const resources = target.newDictionary()
-        const xobjects = target.newDictionary()
+        const resources = doc.newDictionary()
+        const xobjects = doc.newDictionary()
         const ops: string[] = []
         sheet.placements.forEach((placement: Placement, slot: number) => {
           if (placement.source.kind === 'blank') return
@@ -175,27 +230,34 @@ export class MupdfWriter implements ImposedWriterPort {
         })
         resources.put('XObject', xobjects)
         const content = [ops.join('\n'), markOps(sheet.marks)].filter((s) => s !== '').join('\n')
-        target.insertPage(-1, target.addPage(mediabox, 0, resources, content))
-        onProgress?.(target.countPages(), plan.sheets.length)
+        doc.insertPage(-1, doc.addPage(mediabox, 0, resources, content))
+        sheetIndices.push(doc.countPages() - 1)
+        onProgress?.(sheetIndices.length, plan.sheets.length)
       }
+
+      doc.rearrangePages(sheetIndices)
+      stripSourceDocumentState(doc)
 
       // Sheet boxes: the trim size and the usable area match the sheet size,
       // otherwise RIPs and viewers take them from defaults, each in its own way.
-      for (let i = 0; i < target.countPages(); i += 1) {
-        const sheetPage = target.loadPage(i)
-        sheetPage.setPageBox('CropBox', mediabox)
-        sheetPage.setPageBox('TrimBox', mediabox)
+      for (let i = 0; i < doc.countPages(); i += 1) {
+        const sheetPage = doc.loadPage(i)
+        try {
+          sheetPage.setPageBox('CropBox', mediabox)
+          sheetPage.setPageBox('TrimBox', mediabox)
+        } finally {
+          sheetPage.destroy()
+        }
       }
 
-      // garbage=4 merges and drops unreachable and duplicate objects: without it the
-      // shared resource dictionary and the forms still multiply, one object per sheet.
-      return ok(copyOf(target.saveToBuffer('compress,garbage=4')))
+      // encrypt=none drops encryption carried from password-protected sources;
+      // garbage=4 drops the replaced source pages and merges duplicate objects and streams.
+      return ok(copyOf(doc.saveToBuffer('encrypt=none,compress,garbage=4')))
     } catch (cause) {
       return err({ kind: 'Failed', message: describe(cause) })
     } finally {
-      // Free it on failure too: otherwise the target document, together with all the
-      // grafted resources, lingers until nondeterministic cleanup.
-      target.destroy()
+      // Free it on failure too: otherwise the working document lingers until GC.
+      doc.destroy()
     }
   }
 }

@@ -71,7 +71,12 @@ export const createWorkerEngine = (spawn: () => Worker): EnginePort => {
   }
 
   return {
-    open: (bytes) => call((api) => api.open(Comlink.transfer(bytes, [bytes.buffer]))),
+    open: (source) =>
+      call((api) =>
+        // Typed arrays move by ownership transfer; Blobs (including Files) are structured-cloned
+        // by handle so the worker can stream chunks without materializing the file in memory.
+        api.open(source instanceof Uint8Array ? Comlink.transfer(source, [source.buffer]) : source),
+      ),
     authenticate: (handle, password) => call((api) => api.authenticate(handle, password)),
     close: async (handle: DocumentHandle) => {
       if (live === null) return

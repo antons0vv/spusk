@@ -40,13 +40,19 @@ export type PageImage = {
   readonly page: Size
 }
 
+/**
+ * Input bytes for a PDF document. A `Blob` (including browser `File`) lets the worker stream
+ * chunks on demand without holding a full copy of the file in JS or wasm memory.
+ */
+export type DocumentSource = Uint8Array | Blob
+
 export interface DocumentReaderPort {
   /**
    * Opens a document. A password-protected document stays open too: the
    * `PasswordRequired` failure carries the handle to take to `authenticate`.
    * Such a document is still closed through `close`.
    */
-  open(bytes: Uint8Array): Result<OpenedDocument, OpenError>
+  open(source: DocumentSource): Result<OpenedDocument, OpenError>
   authenticate(handle: DocumentHandle, password: string): Result<OpenedDocument, OpenError>
   close(handle: DocumentHandle): void
 }
@@ -71,7 +77,7 @@ export type EngineFailure =
 
 /** The same three ports across the worker boundary: no call crosses it synchronously. */
 export interface EnginePort {
-  open(bytes: Uint8Array): Promise<Result<OpenedDocument, OpenError | EngineFailure>>
+  open(source: DocumentSource): Promise<Result<OpenedDocument, OpenError | EngineFailure>>
   authenticate(
     handle: DocumentHandle,
     password: string,

@@ -37,10 +37,12 @@ preview and the PDF writer consume. Inside: `buildGrid` → `*Order` → `assemb
 
 ### Reader
 
-`MupdfReader` gives the domain a description of the document and a handle. The handle is tagged
-with the reader's origin: a handle from one reader opens nothing in another. A protected document
-also stays open — the `PasswordRequired` failure carries the handle, which is then passed to
-`authenticate`; a wrong password is a separate failure, `WrongPassword`.
+`MupdfReader` opens documents through a `mupdf.Stream` (`mupdf-stream.ts`) so the source bytes stay
+outside the 32-bit wasm heap. In the browser, `File` is sent to the worker as a `Blob` and read on
+demand via `FileReaderSync` with a 1 MiB sliding buffer. The reader gives the domain a description
+of the document and a handle tagged with its origin: a handle from one reader opens nothing in
+another. A protected document also stays open — the `PasswordRequired` failure carries the handle,
+which is then passed to `authenticate`; a wrong password is a separate failure, `WrongPassword`.
 
 The reader looks for crop marks drawn by the file itself in the strokes of the first page: a mupdf
 device collects line segments in box space, and the parsing (`crop-marks.ts`) is pure and does not
@@ -49,9 +51,13 @@ treated as having no marks.
 
 ### Writer
 
-`MupdfWriter` executes the `Plan`. Each source page is turned into a form XObject once and cached;
-resources and the transparency group are carried over through a shared `PDFGraftMap`, otherwise
-fonts and images get duplicated on every sheet, and blending is computed against a foreign backdrop.
+`MupdfWriter` runs the `Plan` in place on a separate stream-backed copy opened via
+`MupdfReader.openWritableCopy`. Each source page becomes a form XObject once and is cached,
+pointing directly at the page's `Resources` and transparency `Group` inside the same document so
+image and font streams are not duplicated in wasm memory before save. Imposed sheets replace the
+original page tree via `rearrangePages`, stale catalog and inherited page-tree entries are removed,
+and `saveToBuffer('encrypt=none,compress,garbage=4')` writes the referenced objects to the output
+while collecting the old pages.
 
 ### Normalized page
 

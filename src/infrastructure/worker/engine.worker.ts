@@ -1,5 +1,5 @@
 import * as Comlink from 'comlink'
-import type { DocumentHandle, Progress } from '../../application/ports.js'
+import type { DocumentHandle, DocumentSource, Progress } from '../../application/ports.js'
 import type { Plan } from '../../domain/plan.js'
 import { MupdfReader } from '../pdf/mupdf-reader.js'
 import { MupdfRenderer } from '../pdf/mupdf-renderer.js'
@@ -10,7 +10,7 @@ const writer = new MupdfWriter(reader)
 const renderer = new MupdfRenderer(reader)
 
 const api = {
-  open: (bytes: Uint8Array) => reader.open(bytes),
+  open: (source: DocumentSource) => reader.open(source),
   authenticate: (handle: DocumentHandle, password: string) => reader.authenticate(handle, password),
   close: (handle: DocumentHandle) => reader.close(handle),
   render: (handle: DocumentHandle, pageIndex: number, maxPx: number) => {

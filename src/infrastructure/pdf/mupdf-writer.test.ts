@@ -399,4 +399,164 @@ describe('writer', () => {
     expect(sheets[0]?.width).toBeCloseTo(1190.55, 2)
     expect(sheets[0]?.height).toBeCloseTo(841.89, 2)
   })
+
+  it('does not leak inherited CropBox from root or intermediate /Pages nodes onto sheets', () => {
+    const doc = new mupdf.PDFDocument()
+    const rootPages = doc.getTrailer().get('Root').get('Pages')
+    const rootCrop = doc.newArray()
+    for (const v of [10, 10, 190, 290]) rootCrop.push(v)
+    rootPages.put('CropBox', rootCrop)
+
+    const makeChildPages = (cropBox?: readonly number[]): mupdf.PDFObject => {
+      const child = doc.addObject(doc.newDictionary())
+      child.put('Type', doc.newName('Pages'))
+      child.put('Parent', rootPages)
+      child.put('Kids', doc.newArray())
+      child.put('Count', 0)
+      if (cropBox !== undefined) {
+        const box = doc.newArray()
+        for (const v of cropBox) box.push(v)
+        child.put('CropBox', box)
+      }
+      return child
+    }
+
+    const firstBranch = makeChildPages([15, 15, 185, 285])
+    const secondBranch = makeChildPages([20, 20, 180, 280])
+    const font = doc.addSimpleFont(new mupdf.Font('Helvetica'), 'Latin')
+    for (let i = 1; i <= 4; i += 1) {
+      const branch = i <= 2 ? firstBranch : secondBranch
+      const resources = doc.newDictionary()
+      const fonts = doc.newDictionary()
+      fonts.put('F1', font)
+      resources.put('Font', fonts)
+      const pageObj = doc.addPage(
+        [0, 0, 200, 300],
+        0,
+        resources,
+        `BT /F1 12 Tf 40 40 Td (bottom-P${i}) Tj ET`,
+      )
+      const group = doc.newDictionary()
+      group.put('Type', doc.newName('Group'))
+      group.put('S', doc.newName('Transparency'))
+      group.put('CS', doc.newName('DeviceRGB'))
+      pageObj.put('Group', doc.addObject(group))
+      pageObj.put('Parent', branch)
+      branch.get('Kids').push(pageObj)
+      branch.put('Count', branch.get('Count').asNumber() + 1)
+    }
+    const rootKids = doc.newArray()
+    rootKids.push(firstBranch)
+    rootKids.push(secondBranch)
+    rootPages.put('Kids', rootKids)
+    rootPages.put('Count', 4)
+
+    const buf = doc.saveToBuffer('compress')
+    const nested = new Uint8Array(buf.asUint8Array())
+    buf.destroy()
+    doc.destroy()
+
+    const job: Job = {
+      ...bookletJob(),
+      sheet: { size: size(841.89, 595.28), margin: pt(0), gap: pt(0) },
+      source: { bleed: pt(0), scaling: 'fit', normalizeSizes: false },
+    }
+    const out = imposedFrom(nested, job)
+    const opened = mupdf.Document.openDocument(out, 'application/pdf').asPDF()
+    if (opened === null) throw new Error('result is not a PDF')
+    const outDoc: mupdf.PDFDocument = opened
+    const boxes: readonly ('MediaBox' | 'CropBox' | 'TrimBox')[] = [
+      'MediaBox',
+      'CropBox',
+      'TrimBox',
+    ]
+    for (let i = 0; i < outDoc.countPages(); i += 1) {
+      const sheetPage = outDoc.loadPage(i)
+      for (const box of boxes) {
+        const bounds = sheetPage.getBounds(box)
+        expect(bounds[0]).toBeCloseTo(0, 2)
+        expect(bounds[1]).toBeCloseTo(0, 2)
+        expect(bounds[2]).toBeCloseTo(841.89, 2)
+        expect(bounds[3]).toBeCloseTo(595.28, 2)
+      }
+      sheetPage.destroy()
+    }
+    outDoc.destroy()
+
+    const sheets = readBack(out)
+    expect(sheets).toHaveLength(2)
+    for (const sheet of sheets) {
+      expect(sheet.width).toBeCloseTo(841.89, 2)
+      expect(sheet.height).toBeCloseTo(595.28, 2)
+    }
+    expect(sheets[0]?.labels.some((l) => l.text.includes('bottom-P1'))).toBe(true)
+    expect(sheets[0]?.labels.some((l) => l.text.includes('bottom-P4'))).toBe(true)
+    expect(sheets[1]?.labels.some((l) => l.text.includes('bottom-P2'))).toBe(true)
+    expect(sheets[1]?.labels.some((l) => l.text.includes('bottom-P3'))).toBe(true)
+  })
+
+  it('keeps indirect shared resource dictionaries shared without inflating output size', () => {
+    const doc = new mupdf.PDFDocument()
+    const font = doc.addSimpleFont(new mupdf.Font('Helvetica'), 'Latin')
+    const sharedFonts = doc.newDictionary()
+    for (let f = 0; f < 500; f += 1) sharedFonts.put(`F${f}`, font)
+    const sharedResources = doc.newDictionary()
+    sharedResources.put('Font', sharedFonts)
+    const sharedResRef = doc.addObject(sharedResources)
+
+    for (let i = 1; i <= 40; i += 1) {
+      const pageObj = doc.addPage(
+        [0, 0, 200, 300],
+        0,
+        doc.newDictionary(),
+        `BT /F0 12 Tf 20 20 Td (bottom-P${i}) Tj ET`,
+      )
+      pageObj.put('Resources', sharedResRef)
+      doc.insertPage(-1, pageObj)
+    }
+    const buf = doc.saveToBuffer('compress,garbage=2')
+    const source = new Uint8Array(buf.asUint8Array())
+    buf.destroy()
+    doc.destroy()
+
+    const out = imposedFrom(source, bookletJob())
+    // If Resources were inlined into every Form XObject, 40 copies of 500 font entries would
+    // bloat the file several times over; keeping the indirect reference keeps it compact.
+    expect(out.byteLength).toBeLessThan(source.byteLength * 2)
+    const sheets = readBack(out)
+    expect(sheets).toHaveLength(20)
+    expect(sheets[0]?.labels.some((l) => l.text.includes('bottom-P1'))).toBe(true)
+    expect(sheets[0]?.labels.some((l) => l.text.includes('bottom-P40'))).toBe(true)
+  })
+
+  it('preserves catalog /Version override from the source document', () => {
+    const plain = makeNumberedPdf({ pageCount: 4, width: 419.53, height: 595.28 })
+    const doc = mupdf.Document.openDocument(plain, 'application/pdf').asPDF()
+    if (doc === null) throw new Error('fixture is not a PDF')
+    doc.getTrailer().get('Root').put('Version', doc.newName('1.7'))
+    const buf = doc.saveToBuffer('')
+    const patched = new TextEncoder().encode(
+      new TextDecoder().decode(buf.asUint8Array()).replace(/^%PDF-1\.\d/, '%PDF-1.4'),
+    )
+    buf.destroy()
+    doc.destroy()
+
+    const out = imposedFrom(patched, bookletJob())
+    const outDoc = mupdf.Document.openDocument(out, 'application/pdf').asPDF()
+    if (outDoc === null) throw new Error('result is not a PDF')
+    expect(outDoc.getVersion()).toBe(17)
+    outDoc.destroy()
+  })
+
+  it('upgrades pre-1.3 PDFs so TrimBox is valid in the exported document', () => {
+    const plain = makeNumberedPdf({ pageCount: 4, width: 419.53, height: 595.28 })
+    const oldPdf = new TextEncoder().encode(
+      new TextDecoder().decode(plain).replace(/^%PDF-1\.\d/, '%PDF-1.2'),
+    )
+    const out = imposedFrom(oldPdf, bookletJob())
+    const outDoc = mupdf.Document.openDocument(out, 'application/pdf').asPDF()
+    if (outDoc === null) throw new Error('result is not a PDF')
+    expect(outDoc.getVersion()).toBeGreaterThanOrEqual(13)
+    outDoc.destroy()
+  })
 })

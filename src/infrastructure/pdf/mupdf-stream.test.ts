@@ -105,4 +105,28 @@ describe('mupdf stream handle', () => {
     expect(calls.length).toBeGreaterThan(0)
     doc.destroy()
   })
+
+  it('converts Blob read errors to -1 without corrupting MuPDF exception state', () => {
+    const blob = new SyncBlob(new Uint8Array(64))
+    const failingRead: BlobSliceReader = () => {
+      throw new Error('NotReadableError')
+    }
+    const handle = streamHandleFor(blob, failingRead, 16)
+    const dst = new Uint8Array(32)
+    // Both cached and oversized direct-read paths report -1 instead of throwing.
+    expect(handle.read(dst, 0, 4, 0)).toBe(-1)
+    expect(handle.read(dst, 0, 32, 0)).toBe(-1)
+    handle.close()
+
+    // Repeated read failures through MuPDF must not leak C fz_try frames (stack depth is 256).
+    for (let i = 0; i < 300; i += 1) {
+      expect(() => openStream(streamHandleFor(blob, failingRead, 16))).toThrow()
+    }
+
+    const validPdf = new Uint8Array(makeNumberedPdf({ pageCount: 2, width: 300, height: 400 }))
+    const doc = openStream(streamHandleFor(validPdf)).asPDF()
+    if (doc === null) throw new Error('expected PDFDocument')
+    expect(doc.countPages()).toBe(2)
+    doc.destroy()
+  })
 })

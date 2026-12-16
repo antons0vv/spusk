@@ -35,6 +35,16 @@ const blobHandle = (blob: Blob, readSlice: BlobSliceReader, cacheBytes: number):
   let cache: Uint8Array | null = null
   let cacheStart = 0
 
+  // A JS exception unwinding out of MuPDF's stream callback bypasses fz_try/fz_catch and leaks
+  // frames on MuPDF's internal exception stack. Returning -1 reports the I/O failure cleanly in C.
+  const tryReadSlice = (start: number, end: number): Uint8Array | null => {
+    try {
+      return readSlice(blob.slice(start, end))
+    } catch {
+      return null
+    }
+  }
+
   return {
     fileSize: () => blob.size,
     read(memory, offset, length, position) {
@@ -43,7 +53,8 @@ const blobHandle = (blob: Blob, readSlice: BlobSliceReader, cacheBytes: number):
 
       // Oversized reads bypass the sliding window so they do not hold a large cache afterwards.
       if (want > cacheBytes) {
-        const direct = readSlice(blob.slice(position, position + want))
+        const direct = tryReadSlice(position, position + want)
+        if (direct === null) return -1
         const count = Math.min(want, direct.byteLength)
         memory.set(direct.subarray(0, count), offset)
         return count
@@ -60,7 +71,9 @@ const blobHandle = (blob: Blob, readSlice: BlobSliceReader, cacheBytes: number):
       }
 
       const end = Math.min(blob.size, position + cacheBytes)
-      cache = readSlice(blob.slice(position, end))
+      const next = tryReadSlice(position, end)
+      if (next === null) return -1
+      cache = next
       cacheStart = position
       const count = Math.min(want, cache.byteLength)
       memory.set(cache.subarray(0, count), offset)

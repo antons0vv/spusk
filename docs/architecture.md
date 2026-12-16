@@ -56,7 +56,7 @@ treated as having no marks.
 pointing directly at the page's `Resources` and transparency `Group` inside the same document so
 image and font streams are not duplicated in wasm memory before save. Imposed sheets replace the
 original page tree via `rearrangePages`, stale catalog and inherited page-tree entries are removed,
-and `saveToBuffer('encrypt=none,compress,garbage=4')` writes the referenced objects to the output
+and `saveToBuffer('encrypt=none,compress,garbage=2')` writes the referenced objects to the output
 while collecting the old pages.
 
 ### Normalized page

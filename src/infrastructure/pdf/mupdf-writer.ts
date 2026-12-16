@@ -5,7 +5,6 @@ import type {
   Progress,
   WriteError,
 } from '../../application/ports.js'
-import type { Placement } from '../../domain/assemble.js'
 import type { Plan } from '../../domain/plan.js'
 import { err, ok, type Result } from '../../domain/result.js'
 import { markOps, placementOps } from './content-stream.js'
@@ -120,7 +119,8 @@ const describe = (cause: unknown): string =>
   cause instanceof Error ? cause.message : String(cause)
 
 const CATALOG_KEYS: ReadonlySet<string> = new Set(['Type', 'Pages'])
-const PAGES_KEYS: ReadonlySet<string> = new Set(['Type', 'Count', 'Kids'])
+const ROOT_PAGES_KEYS: ReadonlySet<string> = new Set(['Type', 'Count', 'Kids'])
+const CHILD_PAGES_KEYS: ReadonlySet<string> = new Set(['Type', 'Parent', 'Count', 'Kids'])
 
 const keepOnlyKeys = (dict: mupdf.PDFObject, allowed: ReadonlySet<string>): void => {
   if (!dict.isDictionary()) return
@@ -133,23 +133,24 @@ const keepOnlyKeys = (dict: mupdf.PDFObject, allowed: ReadonlySet<string>): void
 
 /**
  * Strips inheritable page attributes (Rotate, CropBox, MediaBox, Resources) from the page tree
- * so nothing from the source document bleeds onto the imposed sheets.
+ * so nothing from the source document bleeds onto the imposed sheets. Preserves `/Parent` on
+ * intermediate `/Pages` nodes so the tree remains valid before `rearrangePages`.
  */
-const cleanPagesTree = (node: mupdf.PDFObject): void => {
+const cleanPagesTree = (node: mupdf.PDFObject, isRoot = true): void => {
   if (!node.isDictionary()) return
-  keepOnlyKeys(node, PAGES_KEYS)
+  keepOnlyKeys(node, isRoot ? ROOT_PAGES_KEYS : CHILD_PAGES_KEYS)
   const kids = node.get('Kids')
   if (!kids.isArray()) return
   kids.forEach((kid) => {
     const resolved = kid.resolve()
     const type = resolved.get('Type')
-    if (type.isName() && type.asName() === 'Pages') cleanPagesTree(resolved)
+    if (type.isName() && type.asName() === 'Pages') cleanPagesTree(resolved, false)
   })
 }
 
 /**
  * Drops source-document structures (outlines, form fields, layers, accessibility tree, metadata)
- * so garbage=4 collects every original object not referenced by the imposed sheets.
+ * so garbage=2 collects every original object not referenced by the imposed sheets.
  */
 const stripSourceDocumentState = (doc: mupdf.PDFDocument): void => {
   const trailer = doc.getTrailer()
@@ -157,6 +158,17 @@ const stripSourceDocumentState = (doc: mupdf.PDFDocument): void => {
   const root = trailer.get('Root')
   keepOnlyKeys(root, CATALOG_KEYS)
   cleanPagesTree(root.get('Pages'))
+}
+
+/**
+ * Computes the catalog `/Version` override to restore after `rearrangePages` (which strips
+ * catalog entries): preserves any explicit source `/Version` and upgrades pre-1.3 sources so
+ * the `TrimBox` written onto imposed sheets is valid in the declared PDF version.
+ */
+const catalogVersionFor = (doc: mupdf.PDFDocument): string | null => {
+  const explicit = doc.getTrailer().get('Root').get('Version')
+  if (explicit.isName()) return explicit.asName()
+  return doc.getVersion() < 13 ? '1.4' : null
 }
 
 /**
@@ -217,26 +229,60 @@ export class MupdfWriter implements ImposedWriterPort {
       }
 
       const mediabox: mupdf.Rect = [0, 0, plan.sheetSize.w, plan.sheetSize.h]
+      const encoder = new TextEncoder()
+      const sheetResources = new Map<string, mupdf.PDFObject>()
+      const sheetContents = new Map<string, mupdf.PDFObject>()
       const sheetIndices: number[] = []
       for (const sheet of plan.sheets) {
-        const resources = doc.newDictionary()
-        const xobjects = doc.newDictionary()
+        const usedPages: number[] = []
+        const seenPages = new Set<number>()
         const ops: string[] = []
-        sheet.placements.forEach((placement: Placement, slot: number) => {
-          if (placement.source.kind === 'blank') return
-          const name = `X${slot}`
-          xobjects.put(name, formFor(placement.source.index))
+        for (const placement of sheet.placements) {
+          if (placement.source.kind === 'blank') continue
+          const pageIndex = placement.source.index
+          const name = `P${pageIndex}`
+          if (!seenPages.has(pageIndex)) {
+            seenPages.add(pageIndex)
+            usedPages.push(pageIndex)
+          }
           ops.push(placementOps(name, placement))
-        })
-        resources.put('XObject', xobjects)
+        }
+        const resKey = usedPages.join(',')
+        let resources = sheetResources.get(resKey)
+        if (resources === undefined) {
+          const xobjects = doc.newDictionary()
+          for (const pageIndex of usedPages) xobjects.put(`P${pageIndex}`, formFor(pageIndex))
+          const dict = doc.newDictionary()
+          dict.put('XObject', xobjects)
+          resources = doc.addObject(dict)
+          sheetResources.set(resKey, resources)
+        }
         const content = [ops.join('\n'), markOps(sheet.marks)].filter((s) => s !== '').join('\n')
-        doc.insertPage(-1, doc.addPage(mediabox, 0, resources, content))
+        const pageObj = doc.addPage(mediabox, 0, doc.newDictionary(), '')
+        pageObj.put('Resources', resources)
+        if (content !== '') {
+          let contentStream = sheetContents.get(content)
+          if (contentStream === undefined) {
+            contentStream = doc.addStream(encoder.encode(content), doc.newDictionary())
+            sheetContents.set(content, contentStream)
+          }
+          pageObj.put('Contents', contentStream)
+        }
+        doc.insertPage(-1, pageObj)
         sheetIndices.push(doc.countPages() - 1)
         onProgress?.(sheetIndices.length, plan.sheets.length)
       }
 
-      doc.rearrangePages(sheetIndices)
+      // Strip catalog and inherited /Pages attributes before rearrangePages:
+      // rearrangePages materializes inherited entries (such as CropBox) onto kept pages
+      // and clears catalog entries such as /Version, so capture the version first.
+      const catalogVersion = catalogVersionFor(doc)
       stripSourceDocumentState(doc)
+      doc.rearrangePages(sheetIndices)
+      if (catalogVersion !== null) {
+        const root = doc.getTrailer().get('Root')
+        if (root.isDictionary()) root.put('Version', doc.newName(catalogVersion))
+      }
 
       // Sheet boxes: the trim size and the usable area match the sheet size,
       // otherwise RIPs and viewers take them from defaults, each in its own way.
@@ -251,8 +297,11 @@ export class MupdfWriter implements ImposedWriterPort {
       }
 
       // encrypt=none drops encryption carried from password-protected sources;
-      // garbage=4 drops the replaced source pages and merges duplicate objects and streams.
-      return ok(copyOf(doc.saveToBuffer('encrypt=none,compress,garbage=4')))
+      // garbage=2 drops unreachable objects (the replaced source pages) and compacts the xref
+      // table. Higher levels (garbage=3/4) deduplicate objects, which in MuPDF 1.28 can drop
+      // the stream body of newly added Form XObjects that reference deduplicated indirect
+      // Resources or Group objects; sheet resources and contents are deduplicated above instead.
+      return ok(copyOf(doc.saveToBuffer('encrypt=none,compress,garbage=2')))
     } catch (cause) {
       return err({ kind: 'Failed', message: describe(cause) })
     } finally {
